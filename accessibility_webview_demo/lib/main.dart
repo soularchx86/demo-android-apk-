@@ -1,5 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+
+const String _setuSandboxUrl =
+    'https://billpe-sandbox.setu.co/1734930687653315685';
 
 void main() {
   runApp(const MyApp());
@@ -66,24 +71,126 @@ class _WebViewPageState extends State<WebViewPage> {
 
     controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..addJavaScriptChannel(
+        'initiatePayment',
+        onMessageReceived: _handleInitiatePayment,
+      )
+      ..addJavaScriptChannel(
+        'unload',
+        onMessageReceived: _handleUnload,
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
-
           onPageStarted: (String url) {
+            debugPrint('onPageStarted: $url');
+            if (!mounted) {
+              return;
+            }
             setState(() {
               isLoading = true;
             });
           },
+          onPageFinished: (String url) async {
+            debugPrint('onPageFinished: $url');
 
-          onPageFinished: (String url) {
+            try {
+              final Object bridgeCheck =
+                  await controller.runJavaScriptReturningResult('''
+                JSON.stringify({
+                  hasInitiatePayment: !!window.initiatePayment,
+                  hasInitiatePaymentPostMessage: !!window.initiatePayment?.postMessage,
+                  hasUnload: !!window.unload,
+                  hasUnloadPostMessage: !!window.unload?.postMessage
+                })
+              ''');
+              debugPrint('Bridge check: $bridgeCheck');
+            } catch (error) {
+              debugPrint('Bridge check failed: $error');
+            }
+
+            if (!mounted) {
+              return;
+            }
             setState(() {
               isLoading = false;
             });
           },
+          onNavigationRequest: (NavigationRequest request) {
+            debugPrint(
+              'onNavigationRequest: url=${request.url}, isMainFrame=${request.isMainFrame}',
+            );
+            return NavigationDecision.navigate;
+          },
+          onWebResourceError: (WebResourceError error) {
+            debugPrint(
+              'onWebResourceError: '
+              'code=${error.errorCode}, '
+              'description=${error.description}, '
+              'errorType=${error.errorType}, '
+              'isForMainFrame=${error.isForMainFrame}, '
+              'url=${error.url}',
+            );
+          },
         ),
       )
-      ..loadRequest(
-        Uri.parse('https://billpe-sandbox.setu.co/1734930687653315685'),
+      ..loadRequest(Uri.parse(_setuSandboxUrl));
+  }
+
+  void _handleInitiatePayment(JavaScriptMessage message) {
+    debugPrint('initiatePayment received: ${message.message}');
+
+    final dynamic decoded = _tryDecodeJson(
+      message.message,
+      channelName: 'initiatePayment',
+    );
+    if (decoded != null) {
+      debugPrint('payment data decoded:\n${_prettyPrintJson(decoded)}');
+    }
+
+    _showSnackBar('Payment callback received');
+  }
+
+  void _handleUnload(JavaScriptMessage message) {
+    debugPrint('unload received: ${message.message}');
+
+    final dynamic decoded = _tryDecodeJson(
+      message.message,
+      channelName: 'unload',
+    );
+    if (decoded != null) {
+      debugPrint('unload data decoded:\n${_prettyPrintJson(decoded)}');
+    }
+
+    _showSnackBar('Unload callback received');
+  }
+
+  dynamic _tryDecodeJson(String rawMessage, {required String channelName}) {
+    try {
+      return jsonDecode(rawMessage);
+    } catch (error) {
+      debugPrint('$channelName JSON decode failed: $error');
+      return null;
+    }
+  }
+
+  String _prettyPrintJson(dynamic payload) {
+    const JsonEncoder encoder = JsonEncoder.withIndent('  ');
+    return encoder.convert(payload);
+  }
+
+  void _showSnackBar(String message) {
+    if (!mounted) {
+      return;
+    }
+
+    final ScaffoldMessengerState messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
       );
   }
 
@@ -97,13 +204,12 @@ class _WebViewPageState extends State<WebViewPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-
             Semantics(
               header: true,
               child: const Padding(
                 padding: EdgeInsets.all(16.0),
                 child: Text(
-                  'Wikipedia Demo',
+                  'Setu Sandbox Demo',
                   style: TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.bold,
@@ -111,17 +217,14 @@ class _WebViewPageState extends State<WebViewPage> {
                 ),
               ),
             ),
-
             Stack(
               children: [
-
                 SizedBox(
                   height: 700,
                   child: WebViewWidget(
                     controller: controller,
                   ),
                 ),
-
                 if (isLoading)
                   Positioned.fill(
                     child: BlockSemantics(
