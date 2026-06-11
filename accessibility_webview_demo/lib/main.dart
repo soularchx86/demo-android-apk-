@@ -1,10 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 const String _setuSandboxUrl =
-    'https://billpe-sandbox.setu.co/1734930687653315685';
+    'https://billpe-sandbox.setu.co/landing/1328556308571358321';
+    //'http://localhost:3001/landing/1938060168554087433';
+const MethodChannel _downloadChannel = MethodChannel('receipt_downloads');
 
 void main() {
   runApp(const MyApp());
@@ -79,6 +82,10 @@ class _WebViewPageState extends State<WebViewPage> {
         'unload',
         onMessageReceived: _handleUnload,
       )
+      ..addJavaScriptChannel(
+        'downloadReceipt',
+        onMessageReceived: _handleDownloadReceipt,
+      )
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageStarted: (String url) {
@@ -99,6 +106,8 @@ class _WebViewPageState extends State<WebViewPage> {
                 JSON.stringify({
                   hasInitiatePayment: !!window.initiatePayment,
                   hasInitiatePaymentPostMessage: !!window.initiatePayment?.postMessage,
+                  hasDownloadReceipt: !!window.downloadReceipt,
+                  hasDownloadReceiptPostMessage: !!window.downloadReceipt?.postMessage,
                   hasUnload: !!window.unload,
                   hasUnloadPostMessage: !!window.unload?.postMessage
                 })
@@ -162,6 +171,49 @@ class _WebViewPageState extends State<WebViewPage> {
     }
 
     _showSnackBar('Unload callback received');
+  }
+
+  Future<void> _handleDownloadReceipt(JavaScriptMessage message) async {
+    debugPrint('downloadReceipt received: ${message.message}');
+
+    final dynamic decoded = _tryDecodeJson(
+      message.message,
+      channelName: 'downloadReceipt',
+    );
+    if (decoded != null) {
+      debugPrint('downloadReceipt data decoded:\n${_prettyPrintJson(decoded)}');
+    }
+
+    final String? url = decoded is Map
+        ? decoded['url']?.toString()
+        : null;
+
+    if (url == null || url.isEmpty) {
+      debugPrint('downloadReceipt rejected: missing url');
+      _showSnackBar('Invalid receipt URL');
+      return;
+    }
+
+    try {
+      final Object? result = await _downloadChannel.invokeMethod(
+        'enqueueDownload',
+        <String, dynamic>{
+          'url': url,
+          'fileName': 'receipt.pdf',
+          'mimeType': 'application/pdf',
+        },
+      );
+      debugPrint('downloadReceipt enqueue result: $result');
+      _showSnackBar('Receipt download started');
+    } on MissingPluginException catch (error) {
+      debugPrint('downloadReceipt bridge missing: $error');
+      _showSnackBar('Receipt download bridge unavailable');
+    } on PlatformException catch (error) {
+      debugPrint(
+        'downloadReceipt failed: code=${error.code}, message=${error.message}',
+      );
+      _showSnackBar('Could not start receipt download');
+    }
   }
 
   dynamic _tryDecodeJson(String rawMessage, {required String channelName}) {
